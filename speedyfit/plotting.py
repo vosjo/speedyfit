@@ -48,7 +48,7 @@ def plot_distribution(data, parameters=None, percentiles=[16, 50, 84]):
       
       pl.subplot(1,x,i+1)
       
-      pl.hist(d, 50, normed=True)
+      pl.hist(d, 50, density=True)
       
       for l in pc:
          pl.axvline(x=l, ls='--', color='k')
@@ -71,7 +71,7 @@ def plot_distribution_2d(data, xpar, ypar, percentiles=[16, 50, 84]):
    xpc  = np.percentile(x, percentiles, axis=0)
    ypc = np.percentile(y, percentiles, axis=0)
    
-   pl.hist2d(x, y, bins=50, normed=True)
+   pl.hist2d(x, y, bins=50, density=True)
    
    for i in xpc:
       pl.axvline(x=i, ls='--', color='w')
@@ -97,7 +97,7 @@ def plot_distribution_density(data, xpar, ypar, percentiles=[16, 50, 84]):
    idx = z.argsort()
    x, y, z = x[idx], y[idx], z[idx]
    
-   pl.scatter(x, y, c=z, s=50, edgecolor='')
+   pl.scatter(x, y, c=z, s=50, edgecolor='none')
    
 
 def plot_constraints(constraints, samples, results):
@@ -280,7 +280,7 @@ def plot_fit(obs, obs_err, photbands, pars={}, constraints={}, grids=[], gridnam
       
       pl.errorbar(w, -y , yerr=yerr, ls='', marker='o', color=system_colors[system])
    
-   pl.figtext(0.96, 0.96, '$\chi^2$ = {:0.2f}'.format(pars['chi2']), ha='right')
+   pl.figtext(0.96, 0.96, r'$\chi^2$ = {:0.2f}'.format(pars['chi2']), ha='right')
    
    pl.axhline(y=0, color='k', ls='--')
    
@@ -359,3 +359,36 @@ def plot_fit(obs, obs_err, photbands, pars={}, constraints={}, grids=[], gridnam
    
    
    pl.figtext(0.03, 0.96, 'model = {}'.format(result))
+
+
+def plot_spectrum(wave, flux, eflux=None, photometry=None, label='Gaia XP', logscale=True):
+   """
+   Plot an observed spectrum, optionally together with photometry.
+
+   :param wave: wavelengths in AA
+   :param flux: flux in erg/s/cm2/AA
+   :param eflux: errors on the flux, drawn as a shaded band
+   :param photometry: optional tuple (photbands, flux, eflux) with the photometry to over plot
+   """
+   ax = pl.gca()
+
+   ax.plot(wave, flux, color='C0', lw=1, label=label)
+   if eflux is not None:
+      ax.fill_between(wave, flux - eflux, flux + eflux, color='C0', alpha=0.3, lw=0)
+
+   if photometry is not None:
+      bands, pflux, peflux = photometry
+      keep = np.array([not filters.is_color(b) for b in bands], bool) & np.isfinite(pflux) & (pflux > 0)
+      pwave = np.array([filters.eff_wave(b) for b in bands[keep]])
+      ax.errorbar(pwave, pflux[keep], yerr=peflux[keep], fmt='o', color='C3', ms=3, label='photometry')
+      # photometry spans a much wider wavelength range than the spectrum
+      ax.set_xscale('log')
+
+   if logscale:
+      ax.set_yscale('log')
+      pos = flux[np.isfinite(flux) & (flux > 0)]
+      if len(pos) > 0:
+         ax.set_ylim(bottom=0.3 * pos.min())
+   ax.set_xlabel('Wavelength [$\\AA$]')
+   ax.set_ylabel('Flux [erg/s/cm$^2$/$\\AA$]')
+   ax.legend()

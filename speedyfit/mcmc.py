@@ -185,7 +185,8 @@ def MCMC(obs, obs_err, photbands,
     names = list(blobs[0][0].keys())
     pars = []
     for b in blobs:
-        pars.append(tuple([b[0][n] for n in names]))
+        # some derived properties (e.g. L) are 1-element arrays; numpy >= 2 no longer converts those to scalars
+        pars.append(tuple([np.asarray(b[0][n], dtype=float).item() for n in names]))
     dtypes = [(n, 'f8') for n in names]
     blobs = np.array(pars, dtype=dtypes)
 

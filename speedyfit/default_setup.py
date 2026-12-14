@@ -7,6 +7,8 @@ photband_index: band
 obs_index: flux
 err_index: eflux
 photband_exclude: <photband_exclude>
+# minimum error on the photometry in magnitudes (0 for no floor)
+error_floor: 0.01
 # parameters to fit and the limits on them in same order as parameters
 pnames: [teff, logg, rad, ebv]
 limits: <parameter_limits>
@@ -45,6 +47,8 @@ photband_index: band
 obs_index: flux
 err_index: eflux
 photband_exclude: ['GALEX', 'SDSS', 'WISE.W3', 'WISE.W4', 'GAIA2']
+# minimum error on the photometry in magnitudes (0 for no floor)
+error_floor: 0.01
 # parameters to fit and the limits on them in same order as parameters
 pnames: [teff, logg, rad, teff2, logg2, rad2, ebv]
 limits:
@@ -90,6 +94,8 @@ photband_index: band
 obs_index: flux
 err_index: eflux
 photband_exclude: ['GALEX', 'SDSS', 'WISE.W3', 'WISE.W4']
+# minimum error on the photometry in magnitudes (0 for no floor)
+error_floor: 0.01
 # parameters to fit and the limits on them in same order as parameters
 pnames: [teff, logg, rad, ebv]
 limits:

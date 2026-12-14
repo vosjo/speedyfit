@@ -10,6 +10,8 @@
 # GALEX from http://galexgi.gsfc.nasa.gov/docs/galex/FAQ/counts_background.html
 #   ---> make sure to take the GALEX calibration from the literature, this is much safer I guess
 # GAIA Calibrations are pre-launch and thus only for simulation purposes
+# GAIA4 (Gaia DR4): official v3.5 passbands and Vega zero points from https://www.cosmos.esa.int/web/gaia/dr4-passbands
+#    Flam0 = 10**(0.4 * ZP_vega) * (e-/s to W/m2/nm factor) * 100. Synthetic Vega (alpha_lyr_stis_012) = 0.029 mag.
 # MIPS from Rieke et al, 2006 or Engelbrach (ssc.spitzer.caltech.edu/mips/calib)
 #      Be careful, IRAC and MIPS calibrations are not for the 'weighted average'
 #      flux, but come readily from the calibration tables.
@@ -200,6 +202,9 @@ photband               eff_wave type    zp_corr          Flam0      source
  GAIA3E.BP               5437.48 CCD           0    4.03545e-09     nan
  GAIA3E.G                6710.93 CCD           0    2.48746e-09     nan
  GAIA3E.RP               7979.59 CCD           0    1.27135e-09     nan
+ GAIA4.BP                5324.06 CCD           0    4.20915e-09     GaiaDR4_zeropt_v3.5
+ GAIA4.G                 6716.99 CCD           0    2.59063e-09     GaiaDR4_zeropt_v3.5
+ GAIA4.RP                7967.10 CCD           0    1.29583e-09     GaiaDR4_zeropt_v3.5
  GALEX.FUV               1538.62 CCD       0.029    4.72496e-08     http://galexgi.gsfc.nasa.gov/docs/galex/FAQ/counts_background.html   
  GALEX.NUV               2315.66 CCD       0.095    2.21466e-08     http://galexgi.gsfc.nasa.gov/docs/galex/FAQ/counts_background.html   
  GENEVA.B                4200.85 CCD      -0.898    6.51814e-09     Rufener1988                                                          

@@ -10,7 +10,7 @@ from astropy.io import ascii
 
 from numpy.lib.recfunctions import append_fields, repack_fields
 
-from speedyfit import mcmc, model, plotting, fileio, filters, photometry_query
+from speedyfit import mcmc, model, plotting, fileio, filters, photometry_query, spectra_query
 from speedyfit.default_setup import default_binary, default_single
 
 
@@ -69,6 +69,32 @@ def select_photometry(photbands, obs, obs_err, remove_nan=True, remove_color=Tru
     return photbands, obs, obs_err
 
 
+def apply_error_floor(photbands, obs, obs_err, error_floor, verbose=True):
+    """
+    Raise the flux errors to a minimum relative error.
+
+    The floor is given in magnitudes and converted to a relative flux error: e_flux >= flux * ln(10) / 2.5 * floor.
+    This guards against bands with very small errors (e.g. Gaia DR4, ~0.002 mag) dominating the fit, when the
+    model systematics are larger than the measurement errors.
+
+    :param photbands: array of band names
+    :param obs: array of fluxes
+    :param obs_err: array of flux errors
+    :param error_floor: minimum error in magnitudes. 0 or None means no floor.
+    :return: array of flux errors with the floor applied
+    """
+    if not error_floor:
+        return obs_err
+
+    min_err = np.abs(obs) * np.log(10) / 2.5 * error_floor
+    raised = obs_err < min_err
+
+    if verbose and any(raised):
+        print(f"Error floor of {error_floor} mag applied to: {', '.join(photbands[raised])}")
+
+    return np.where(raised, min_err, obs_err)
+
+
 def get_observations(setup):
     # -- parse photometry
     if isinstance(setup['photband_index'], str):
@@ -92,6 +118,9 @@ def get_observations(setup):
                                                 include=setup.get('photband_include', None),
                                                 exclude=setup.get('photband_exclude', None))
 
+    # -- apply a minimum error, to avoid very precise bands dominating the fit
+    obs_err = apply_error_floor(photbands, obs, obs_err, setup.get('error_floor', None))
+
     return photbands, obs, obs_err
 
 
@@ -105,6 +134,11 @@ def validate_setup(setup):
     assert 'photband_index' in setup, "You need to set the photband_index in your setup."
     assert 'obs_index' in setup, "You need to set the obs_index in your setup."
     assert 'err_index' in setup, "You need to set the err_index in your setup."
+
+    # check the error floor
+    floor = setup.get('error_floor', None)
+    assert floor is None or (isinstance(floor, (int, float)) and floor >= 0), \
+        f"error_floor needs to be a number >= 0 (minimum error in magnitudes), received: {floor}"
 
     # check if the number of parameters and limits match up.
     assert len(setup['pnames']) == len(setup['limits']), \
@@ -337,6 +371,7 @@ def create_setup(args):
     grid  = args.grid
     parallax = args.parallax
     photometry = args.photometry
+    spectra = args.spectra
 
     filename = "{}_setup_{}.yaml".format(object_name, grid)
 
@@ -388,7 +423,22 @@ def create_setup(args):
     if photometry:
         photometry = photometry_query.get_photometry(object_name, filename=object_name + '.phot')
 
+    if spectra:
+        download_spectrum(object_name, filename=object_name + '.spec')
+
     print(f"To start the fit run:\n\tspeedyfit fit {filename}")
+
+
+def download_spectrum(object_name, filename, source_id=None):
+    """
+    Download the Gaia XP spectrum. A failure is reported but does not stop the command, so the photometry is kept.
+    """
+    try:
+        return spectra_query.get_spectrum(object_name, filename=filename, source_id=source_id)
+    except Exception as e:
+        print(f"Could not download the Gaia XP spectrum ({type(e).__name__}): {str(e).strip().splitlines()[0][:300]}")
+        print("The Gaia archive may be temporarily unavailable, try again later.")
+        return None
 
 
 def get_photometry(args):
@@ -399,6 +449,39 @@ def get_photometry(args):
         outputfile = object_name + '.phot'
 
     photometry = photometry_query.get_photometry(object_name, filename=outputfile)
+
+    if args.spectra or args.plot_spectra:
+        specfile = os.path.splitext(outputfile)[0] + '.spec'
+        spectrum = download_spectrum(object_name, filename=specfile, source_id=args.gaia_id)
+
+        if spectrum is not None and args.plot_spectra:
+            show_spectrum(specfile, outputfile)
+
+
+def show_spectrum(specfile, photfile=None, path=None, noplot=False):
+    """
+    Plot a downloaded spectrum, with the photometry over plotted if a photometry file is given.
+    """
+    wave, flux, eflux = spectra_query.read_spectrum(specfile)
+
+    photometry = None
+    if photfile is not None and os.path.isfile(photfile):
+        data = ascii.read(photfile, format='fixed_width')
+        photometry = (np.array(data['band']), np.array(data['flux'], dtype=float),
+                      np.array(data['eflux'], dtype=float))
+
+    pl.figure(figsize=(10, 5))
+    plotting.plot_spectrum(wave, flux, eflux, photometry=photometry)
+
+    if path is not None:
+        pl.savefig(path)
+
+    if not noplot:
+        pl.show()
+
+
+def plot_spectrum(args):
+    show_spectrum(args.spectrum_file, photfile=args.phot_file, path=args.output_file, noplot=args.noplot)
 
 
 def perform_fit(args):
@@ -466,8 +549,10 @@ def main():
                                   'automatically based on the grid name.')
     setup_parser.add_argument('--phot', dest='photometry', action='store_true',
                               help='Query Vizier and Tap archived for photometry of this system')
+    setup_parser.add_argument('--spec', dest='spectra', action='store_true',
+                              help='Also download the Gaia DR4 XP spectrum of this system (saved as <object_name>.spec)')
     setup_parser.add_argument('--nopx', dest='parallax', action='store_false',
-                             help='Do NOT obtain parallax from the Gaia DR2 catalog')
+                             help='Do NOT obtain parallax from the Gaia DR4 catalog')
     setup_parser.set_defaults(func=create_setup)
 
     # --photometry--
@@ -477,7 +562,23 @@ def main():
                              help='Name of the system resolvable by simbad, or of format J000000.0+000000.0')
     phot_parser.add_argument('-o', '-output', dest='output_file', default=None,
                                help='The output file to store the obtained photometry')
+    phot_parser.add_argument('--spec', dest='spectra', action='store_true',
+                             help='Also download the Gaia DR4 XP spectrum (saved next to the photometry as .spec)')
+    phot_parser.add_argument('--plot', dest='plot_spectra', action='store_true',
+                             help='Plot the downloaded Gaia XP spectrum together with the photometry (implies --spec)')
+    phot_parser.add_argument('--gaia-id', dest='gaia_id', type=int, default=None,
+                             help='Gaia DR4 source id to use for the spectrum instead of the closest source')
     phot_parser.set_defaults(func=get_photometry)
+
+    # --plot spectrum--
+    spec_parser = subparsers.add_parser('plotspec', help='Plot a downloaded Gaia XP spectrum')
+    spec_parser.add_argument('spectrum_file', help='Spectrum file (.spec) created with: speedyfit phot --spec')
+    spec_parser.add_argument('-p', '--phot', dest='phot_file', default=None,
+                             help='Photometry file (.phot) to over plot on the spectrum')
+    spec_parser.add_argument('-o', '-output', dest='output_file', default=None, help='Save the figure to this file')
+    spec_parser.add_argument('--noplot', dest='noplot', action='store_true',
+                             help="Don't show the plot, only save to disk.")
+    spec_parser.set_defaults(func=plot_spectrum)
 
     # --fit--
     fit_parser = subparsers.add_parser('fit', help='Fit an SED based on the obtained photometry and setup file')

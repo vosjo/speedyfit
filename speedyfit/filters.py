@@ -3,6 +3,9 @@ import os
 
 import numpy as np
 
+# np.trapz was removed in numpy 2.0 and replaced by np.trapezoid
+_trapezoid = getattr(np, 'trapezoid', None) or np.trapz
+
 from astropy.io import ascii
 basedir = os.path.dirname(__file__)
 
@@ -33,7 +36,7 @@ def eff_wave(photband):
     @rtype: float
     """
 
-    data = ascii.read(os.path.join(basedir, 'zeropoints.dat'), comment="\s*#")
+    data = ascii.read(os.path.join(basedir, 'zeropoints.dat'), comment=r"\s*#")
 
     s = np.where(data['photband'] == photband)
 
@@ -49,7 +52,7 @@ def mag2flux(mag, error, photband):
 
     # Todo: Deal with stromgren colours!!!
 
-    data = ascii.read(os.path.join(basedir, 'zeropoints.dat'), comment="\s*#")
+    data = ascii.read(os.path.join(basedir, 'zeropoints.dat'), comment=r"\s*#")
 
     if not isinstance(photband, str):
         flux, err = np.zeros_like(mag), np.zeros_like(mag)
@@ -90,7 +93,7 @@ def flux2mag(flux, error, photband):
 
     Flux has to be provided in units of erg/s/cm2/AA
     """
-    data = ascii.read(os.path.join(basedir, 'zeropoints.dat'), comment="\s*#")
+    data = ascii.read(os.path.join(basedir, 'zeropoints.dat'), comment=r"\s*#")
 
     if not isinstance(photband, str):
         mag, err = np.zeros_like(flux), np.zeros_like(flux)
@@ -212,15 +215,15 @@ def synthetic_flux(wave, flux, photbands):
 
         # -- integrated flux: different for bolometers and CCDs
         # -- WE WORK IN FLAMBDA
-        energys[i] = np.trapz(flux_ * transr * wave_, x=wave_) / np.trapz(transr * wave_, x=wave_)
+        energys[i] = _trapezoid(flux_ * transr * wave_, x=wave_) / _trapezoid(transr * wave_, x=wave_)
 
         # todo: support bolometric filters
         # if photband == 'OPEN.BOL':
-        #     energys[i] = np.trapz(flux_, x=wave_)
+        #     energys[i] = _trapezoid(flux_, x=wave_)
         # elif filter_info['type'][i] == 'BOL':
-        #     energys[i] = np.trapz(flux_ * transr, x=wave_) / np.trapz(transr, x=wave_)
+        #     energys[i] = _trapezoid(flux_ * transr, x=wave_) / _trapezoid(transr, x=wave_)
         # elif filter_info['type'][i] == 'CCD':
-        #     energys[i] = np.trapz(flux_ * transr * wave_, x=wave_) / np.trapz(transr * wave_, x=wave_)
+        #     energys[i] = _trapezoid(flux_ * transr * wave_, x=wave_) / _trapezoid(transr * wave_, x=wave_)
 
     # -- that's it!
     return energys

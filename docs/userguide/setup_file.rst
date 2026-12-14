@@ -15,6 +15,8 @@ below:
     err_index: eflux
     photband_include: ['GAIA', 'APASS', '2MASS']
     photband_exclude: ['GALEX']
+    # minimum error on the photometry in magnitudes (0 for no floor)
+    error_floor: 0.01
     # parameters to fit and the limits on them in same order as parameters
     pnames: [teff, logg, rad, ebv]
     limits:
@@ -92,6 +94,14 @@ Photometry setup
     bands from that system are excluded. If a specific band (e.g. GAIA2.G) is mentioned, only that band is excluded.
     When both :option:`photband_exclude` and :option:`photband_include` are included in the setup file, photband_include
     is processed first, after which bands to be excluded are removed.
+
+.. option:: error_floor (float)
+
+    The minimum error on the photometry, in magnitudes. Every band with a smaller error gets this error instead. The
+    floor is applied to the flux errors as a relative error: e_flux = flux * ln(10) / 2.5 * error_floor. This keeps
+    very precise bands, such as Gaia DR4 (errors of about 0.002 mag), from dominating the fit when the systematic
+    errors of the models are larger than the measurement errors. Setup files created with ``speedyfit setup`` use
+    0.01 mag. When the option is left out or set to 0, no floor is applied.
 
 Fit and constraints setup
 -------------------------
