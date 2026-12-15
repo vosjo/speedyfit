@@ -7,7 +7,8 @@ import warnings
 
 import numpy as np
 
-from . import filters, mirrors, gaia_photometry
+from . import filters, mirrors
+from .gaia import photometry as gaia_photometry
 
 from astroquery.simbad import Simbad
 from astroquery.vizier import Vizier

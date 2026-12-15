@@ -10,28 +10,12 @@ applying the offsets that ESA gives (G +0.0036, BP +0.0060, RP +0). See https://
 The resulting magnitudes are in the GAIA4 system (GAIA4.G, GAIA4.BP, GAIA4.RP) defined in transmission_curves and
 zeropoints.dat.
 """
-import contextlib
-import io
-
 import numpy as np
 
-# astroquery prints the full server response when it can not parse it, which floods the terminal with the HTML
-# of the archive maintenance page. Capture that output and report a short message instead.
-captured = io.StringIO()
-with contextlib.redirect_stdout(captured):
-    from astroquery.gaia import Gaia
-if 'maintenance' in captured.getvalue().lower():
-    print("Warning: the Gaia archive reports that it is down for maintenance.")
+from .archive import query_nearest_source, DR4_SOURCE_TABLE
 
 
-class GaiaArchiveUnavailable(RuntimeError):
-    """The Gaia archive returned something other than query results (e.g. a maintenance page)."""
-
-UNAVAILABLE_MESSAGE = ("The Gaia archive did not return query results; it is probably down or in maintenance "
-                       "(see https://gea.esac.esa.int/archive/).")
-
-
-GAIA_TABLE = 'gaiadr4.gaia_source'
+GAIA_TABLE = DR4_SOURCE_TABLE
 BIBCODE = 'Gaia DR4'
 
 # Official Gaia DR4 v3.5 Vega zero points and their errors (zeropt_v3.5.txt in the Gaia DR4 passbands archive).
@@ -43,40 +27,6 @@ ZEROPOINTS = {
 
 PHOTOMETRY_DTYPES = [('band', '<U20'), ('meas', 'f8'), ('emeas', 'f8'), ('unit', '<U10'), ('distance', 'f8'),
                      ('bibcode', '<U20')]
-
-
-def query_nearest_source(ra, dec, columns, radius=5.0, table=GAIA_TABLE):
-    """
-    Return the requested columns of the Gaia source closest to (ra, dec), or None if there is no source within radius.
-
-    :param ra: right ascension in degrees
-    :param dec: declination in degrees
-    :param columns: list of column names to return
-    :param radius: search radius in arcsec
-    :param table: Gaia archive table to search
-    :return: astropy Row with the columns and 'dist' (degrees), or None
-    """
-    query = """SELECT TOP 1 {columns},
-        DISTANCE(POINT('ICRS', ra, dec), POINT('ICRS', {ra:.8f}, {dec:.8f})) AS dist
-        FROM {table}
-        WHERE 1=CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', {ra:.8f}, {dec:.8f}, {rad:.8f}))
-        ORDER BY dist""".format(columns=', '.join(columns), ra=float(ra), dec=float(dec),
-                                rad=float(radius) / 3600., table=table)
-
-    # astroquery prints the full server response when it can not parse it, which floods the terminal with the HTML
-    # of the archive maintenance page. Capture that output and report a short message instead.
-    captured = io.StringIO()
-    try:
-        with contextlib.redirect_stdout(captured):
-            results = Gaia.launch_job(query).get_results()
-    except Exception as e:
-        if 'maintenance' in captured.getvalue().lower() or 'syntax error' in str(e):
-            raise GaiaArchiveUnavailable(UNAVAILABLE_MESSAGE) from e
-        raise
-
-    if len(results) == 0:
-        return None
-    return results[0]
 
 
 def flux_to_mag(flux, flux_error, band):

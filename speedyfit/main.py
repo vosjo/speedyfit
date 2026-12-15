@@ -10,7 +10,8 @@ from astropy.io import ascii
 
 from numpy.lib.recfunctions import append_fields, repack_fields
 
-from speedyfit import mcmc, model, plotting, fileio, filters, photometry_query, spectra_query
+from speedyfit import mcmc, model, plotting, fileio, filters, photometry_query
+from speedyfit.gaia import xp_download
 from speedyfit.default_setup import default_binary, default_single
 
 
@@ -424,17 +425,18 @@ def create_setup(args):
         photometry = photometry_query.get_photometry(object_name, filename=object_name + '.phot')
 
     if spectra:
-        download_spectrum(object_name, filename=object_name + '.spec')
+        download_spectrum(object_name, filename=object_name + '.xp.fits')
 
     print(f"To start the fit run:\n\tspeedyfit fit {filename}")
 
 
 def download_spectrum(object_name, filename, source_id=None):
     """
-    Download the Gaia XP spectrum. A failure is reported but does not stop the command, so the photometry is kept.
+    Download the Gaia XP coefficients and covariance. A failure is reported but does not stop the command, so the
+    photometry is kept.
     """
     try:
-        return spectra_query.get_spectrum(object_name, filename=filename, source_id=source_id)
+        return xp_download.get_spectrum(object_name, filename=filename, source_id=source_id)
     except Exception as e:
         print(f"Could not download the Gaia XP spectrum ({type(e).__name__}): {str(e).strip().splitlines()[0][:300]}")
         print("The Gaia archive may be temporarily unavailable, try again later.")
@@ -451,10 +453,13 @@ def get_photometry(args):
     photometry = photometry_query.get_photometry(object_name, filename=outputfile)
 
     if args.spectra or args.plot_spectra:
-        specfile = os.path.splitext(outputfile)[0] + '.spec'
-        spectrum = download_spectrum(object_name, filename=specfile, source_id=args.gaia_id)
+        basename = os.path.splitext(outputfile)[0]
+        observation = download_spectrum(object_name, filename=basename + '.xp.fits', source_id=args.gaia_id)
 
-        if spectrum is not None and args.plot_spectra:
+        if observation is not None and args.plot_spectra:
+            # the sampled spectrum is computed locally from the downloaded coefficients
+            specfile = basename + '.spec'
+            xp_download.write_spectrum(xp_download.sampled_spectrum(observation), specfile)
             show_spectrum(specfile, outputfile)
 
 
@@ -462,7 +467,7 @@ def show_spectrum(specfile, photfile=None, path=None, noplot=False):
     """
     Plot a downloaded spectrum, with the photometry over plotted if a photometry file is given.
     """
-    wave, flux, eflux = spectra_query.read_spectrum(specfile)
+    wave, flux, eflux = xp_download.read_spectrum(specfile)
 
     photometry = None
     if photfile is not None and os.path.isfile(photfile):
@@ -550,7 +555,8 @@ def main():
     setup_parser.add_argument('--phot', dest='photometry', action='store_true',
                               help='Query Vizier and Tap archived for photometry of this system')
     setup_parser.add_argument('--spec', dest='spectra', action='store_true',
-                              help='Also download the Gaia DR4 XP spectrum of this system (saved as <object_name>.spec)')
+                              help='Also download the Gaia DR4 XP coefficients and covariance of this system '
+                                   '(saved as <object_name>.xp.fits)')
     setup_parser.add_argument('--nopx', dest='parallax', action='store_false',
                              help='Do NOT obtain parallax from the Gaia DR4 catalog')
     setup_parser.set_defaults(func=create_setup)
@@ -563,9 +569,11 @@ def main():
     phot_parser.add_argument('-o', '-output', dest='output_file', default=None,
                                help='The output file to store the obtained photometry')
     phot_parser.add_argument('--spec', dest='spectra', action='store_true',
-                             help='Also download the Gaia DR4 XP spectrum (saved next to the photometry as .spec)')
+                             help='Also download the Gaia DR4 XP coefficients and covariance (saved next to the photometry as '
+                                  '.xp.fits)')
     phot_parser.add_argument('--plot', dest='plot_spectra', action='store_true',
-                             help='Plot the downloaded Gaia XP spectrum together with the photometry (implies --spec)')
+                             help='Plot the Gaia XP spectrum together with the photometry (implies --spec). The sampled spectrum is '
+                                  'saved as .spec')
     phot_parser.add_argument('--gaia-id', dest='gaia_id', type=int, default=None,
                              help='Gaia DR4 source id to use for the spectrum instead of the closest source')
     phot_parser.set_defaults(func=get_photometry)

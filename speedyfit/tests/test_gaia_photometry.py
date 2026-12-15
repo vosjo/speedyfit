@@ -3,7 +3,8 @@ import pytest
 
 from astropy.table import Table
 
-from speedyfit import gaia_photometry, filters
+from speedyfit import filters
+from speedyfit.gaia import archive, photometry as gaia_photometry
 from speedyfit.photometry_query import drop_superseded_gaia
 
 
@@ -72,8 +73,6 @@ def test_gaia4_filters_are_known():
 
 
 def test_archive_maintenance_page_gives_clear_error(monkeypatch, capsys):
-    import astroquery.gaia
-
     class FakeJob:
         def get_results(self):
             print("<html><title>Archive down for maintenance</title></html>")
@@ -84,10 +83,11 @@ def test_archive_maintenance_page_gives_clear_error(monkeypatch, capsys):
         def launch_job(query):
             return FakeJob()
 
-    monkeypatch.setattr(astroquery.gaia, 'Gaia', FakeGaia)
+    # archive.py imports the Gaia object at module level, so patch it there
+    monkeypatch.setattr(archive, 'Gaia', FakeGaia)
 
-    with pytest.raises(gaia_photometry.GaiaArchiveUnavailable):
-        gaia_photometry.query_nearest_source(10., 20., ['source_id'])
+    with pytest.raises(archive.GaiaArchiveUnavailable):
+        archive.query_nearest_source(10., 20., ['source_id'])
 
     # the HTML of the maintenance page is not dumped on the terminal
     assert '<html>' not in capsys.readouterr().out

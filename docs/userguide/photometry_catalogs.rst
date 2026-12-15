@@ -28,7 +28,7 @@ Included photometric bands are:
 - GAIA4.RP
 
 Gaia DR4 is not available on Vizier. It is queried directly from the Gaia archive (table ``gaiadr4.gaia_source``)
-by ``speedyfit/gaia_photometry.py``. The magnitudes are computed from the mean fluxes with the official DR4 v3.5
+by ``speedyfit/gaia/photometry.py``. The magnitudes are computed from the mean fluxes with the official DR4 v3.5
 zero points, and the errors include the zero point error. When DR4 photometry is found, the Gaia DR3 photometry
 (GAIA3E) is removed. The parallax constraint used by ``speedyfit setup`` also comes from Gaia DR4, without a
 parallax zero point correction.
