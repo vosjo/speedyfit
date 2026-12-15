@@ -15,8 +15,9 @@ class TestBatch:
 
         object_list = process_objects(object_data)
 
+        # process_objects returns a DataFrame with the object names in the 'name' column
         assert len(object_list) == 3
-        assert object_list[2] == 'Gaia_DR2_1209876314302933632'
+        assert object_list['name'][2] == 'Gaia_DR2_1209876314302933632'
 
         object_data = pd.DataFrame(data={
             'ra': [233.057210996, 10.7429509085],
@@ -26,8 +27,8 @@ class TestBatch:
         object_list = process_objects(object_data)
 
         assert len(object_list) == 2
-        assert object_list[0] == 'J153213.73+010450.57'
-        assert object_list[1] == 'J004258.31-380737.30'
+        assert object_list['name'][0] == 'J153213.73+010450.57'
+        assert object_list['name'][1] == 'J004258.31-380737.30'
 
 
         object_data = pd.DataFrame(data={
@@ -38,8 +39,8 @@ class TestBatch:
         object_list = process_objects(object_data)
 
         assert len(object_list) == 2
-        assert object_list[0] == 'J153213.73+010450.57'
-        assert object_list[1] == 'J004258.31-380737.30'
+        assert object_list['name'][0] == 'J153213.73+010450.57'
+        assert object_list['name'][1] == 'J004258.31-380737.30'
 
         object_data = pd.DataFrame(data={
             'ra': ['15 32 13.73', '00 42 58.31', '15 32 13.73'],
@@ -49,6 +50,6 @@ class TestBatch:
         object_list = process_objects(object_data)
 
         assert len(object_list) == 3
-        assert object_list[0] == 'J153213.73+010450.57'
-        assert object_list[1] == 'J004258.31-380737.30'
-        assert object_list[2] == 'J153213.73+010450.57'
+        assert object_list['name'][0] == 'J153213.73+010450.57'
+        assert object_list['name'][1] == 'J004258.31-380737.30'
+        assert object_list['name'][2] == 'J153213.73+010450.57'

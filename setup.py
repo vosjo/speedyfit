@@ -45,6 +45,7 @@ install_requires = [
     "h5py",
     "pandas",
     "gaiadr3-zeropoint",
+    "gaiaxpy",
     "pytz",
 ]
 setup(

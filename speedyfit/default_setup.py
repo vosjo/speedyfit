@@ -7,6 +7,13 @@ photband_index: band
 obs_index: flux
 err_index: eflux
 photband_exclude: <photband_exclude>
+# minimum error on the photometry in magnitudes (0 for no floor)
+error_floor: 0.01
+# Gaia XP spectrum (coefficients from 'speedyfit phot --spec') fitted together with the photometry. Uncomment to use.
+# xpfile: <objectname>.xp.fits
+xp_jitter: 0.01           # relative systematic error on the XP model coefficients
+xp_weight: 1.0            # weight of the XP spectrum relative to the photometry
+xp_photband_overlap: 0.5  # bands with more of their response inside the XP range are not fitted (except Gaia G)
 # parameters to fit and the limits on them in same order as parameters
 pnames: [teff, logg, rad, ebv]
 limits: <parameter_limits>
@@ -45,6 +52,13 @@ photband_index: band
 obs_index: flux
 err_index: eflux
 photband_exclude: ['GALEX', 'SDSS', 'WISE.W3', 'WISE.W4', 'GAIA2']
+# minimum error on the photometry in magnitudes (0 for no floor)
+error_floor: 0.01
+# Gaia XP spectrum (coefficients from 'speedyfit phot --spec') fitted together with the photometry. Uncomment to use.
+# xpfile: <objectname>.xp.fits
+xp_jitter: 0.01           # relative systematic error on the XP model coefficients
+xp_weight: 1.0            # weight of the XP spectrum relative to the photometry
+xp_photband_overlap: 0.5  # bands with more of their response inside the XP range are not fitted (except Gaia G)
 # parameters to fit and the limits on them in same order as parameters
 pnames: [teff, logg, rad, teff2, logg2, rad2, ebv]
 limits:
@@ -90,6 +104,13 @@ photband_index: band
 obs_index: flux
 err_index: eflux
 photband_exclude: ['GALEX', 'SDSS', 'WISE.W3', 'WISE.W4']
+# minimum error on the photometry in magnitudes (0 for no floor)
+error_floor: 0.01
+# Gaia XP spectrum (coefficients from 'speedyfit phot --spec') fitted together with the photometry. Uncomment to use.
+# xpfile: <objectname>.xp.fits
+xp_jitter: 0.01           # relative systematic error on the XP model coefficients
+xp_weight: 1.0            # weight of the XP spectrum relative to the photometry
+xp_photband_overlap: 0.5  # bands with more of their response inside the XP range are not fitted (except Gaia G)
 # parameters to fit and the limits on them in same order as parameters
 pnames: [teff, logg, rad, ebv]
 limits:

@@ -7,7 +7,8 @@ import warnings
 
 import numpy as np
 
-from . import filters
+from . import filters, mirrors
+from .gaia import photometry as gaia_photometry
 
 from astroquery.simbad import Simbad
 from astroquery.vizier import Vizier
@@ -21,15 +22,12 @@ from astropy.io import ascii
 
 from numpy.lib.recfunctions import append_fields
 
-from zero_point import zpt #gaiadr3-zeropoint
-zpt.load_tables()
-
 FILE_DIR = os.path.dirname(os.path.abspath(__file__))
 VIZIER_CAT = 'vizier_cats_phot.cfg'
 TAP_CAT = 'tap_cats_phot.cfg'
 
 # always request the distance of the observations to the search coordinates and sort on increasing distance
-v = Vizier(columns=["*", '+_r'])
+VIZIER_COLUMNS = ["*", '+_r']
 
 #-- read in catalog information
 def load_photometry_catalogs():
@@ -109,7 +107,9 @@ def get_coordinate(objectname):
         dec = Angle(dec, unit='degree').degree
 
     else:
-        data = Simbad.query_object(objectname)
+        data = mirrors.simbad_query_object(objectname)
+        if data is None:
+            raise ValueError(f"SIMBAD could not resolve the object name: {objectname}")
         ra = Angle(data['ra'][0], unit='degree').degree
         dec = Angle(data['dec'][0], unit='degree').degree
 
@@ -120,7 +120,9 @@ def get_vizier_photometry(objectname, radius=5):
 
     catalogs = VIZ_INFO.sections()
 
-    data = v.query_object(objectname, catalog=catalogs, radius=radius*u.arcsec)
+    data = mirrors.vizier_query(
+        lambda viz: viz.query_object(objectname, catalog=catalogs, radius=radius*u.arcsec),
+        columns=VIZIER_COLUMNS)
 
     photometry = []
 
@@ -352,6 +354,20 @@ def get_tap_photometry(ra, dec):
     return photometry
 
 
+def drop_superseded_gaia(photometry):
+    """
+    Remove the Gaia DR3 photometry (GAIA3E) when Gaia DR4 photometry (GAIA4) is available.
+    """
+    bands = np.char.split(photometry['band'].astype(str), '.')
+    systems = np.array([b[0] for b in bands])
+
+    if 'GAIA4' in systems and 'GAIA3E' in systems:
+        print("Gaia DR4 photometry is available, removing the Gaia DR3 photometry (GAIA3E).")
+        photometry = photometry[systems != 'GAIA3E']
+
+    return photometry
+
+
 def get_photometry(objectname, filename=None):
 
     #-- get the object coodinates
@@ -363,10 +379,18 @@ def get_photometry(objectname, filename=None):
     #-- query Vizier catalogs
     photometry_ = get_vizier_photometry("{} {}".format(ra, dec))
 
+    #-- query Gaia DR4 from the Gaia archive (not available on Vizier)
+    try:
+        photometry_gaia = gaia_photometry.get_gaia_photometry(ra, dec)
+    except Exception as e:
+        print(f"Could not get Gaia DR4 photometry from the Gaia archive ({type(e).__name__}: {str(e)[:200]})")
+        photometry_gaia = np.array([], dtype=photometry.dtype)
+
     print(photometry)
     print(photometry_)
+    print(photometry_gaia)
 
-    photometry = np.hstack([photometry, photometry_])
+    photometry = drop_superseded_gaia(np.hstack([photometry, photometry_, photometry_gaia]))
 
     #-- convert magnitudes to fluxes
     wave, flux, err = [], [], []
@@ -389,33 +413,18 @@ def get_photometry(objectname, filename=None):
 
 
 def get_parallax(objectname, ra=None, dec=None, radius=5):
+    """
+    Get the Gaia DR4 parallax and its error (mas) of the closest source to the object.
 
-    v_gaia = Vizier(columns=["Plx", "e_Plx", '+_r', 'Gmag', 'nueff', 'pscol', 'ELAT', 'Solved'])
+    No parallax zero point correction is applied: the Lindgren et al. (2021) correction was derived for Gaia (E)DR3,
+    and it is not known whether it applies to DR4.
 
-    # try the query with the objectname first
-    data = v_gaia.query_object(objectname, catalog=['I/350/gaiaedr3'], radius=radius*u.arcsec)
-
-    # if no data is returned retry the query with the coordinates if possible
-    if len(data) == 0 and ra is not None and dec is not None:
-
-        return None, None
-
-    data = data['I/350/gaiaedr3'][0]
-
-    plx, plx_e = data['Plx'], data['e_Plx']
-
-    if not data['pscol']:
-        data['pscol'] = 0
-
-    # apply parallax zero point correction of Lindgren. If not possible, use the average offset.
-    # https://arxiv.org/pdf/2012.01742.pdf
-    # https://gitlab.com/icc-ub/public/gaiadr3_zeropoint
+    :return: parallax, parallax_error or (None, None) if no parallax could be found.
+    """
     try:
-        zp = zpt.get_zpt(data['Gmag'], data['nueff'], data['pscol'], data['ELAT'], data['Solved'])
-    except Exception:
-        warnings.warn("Could not calculate the parallax zero point offset based on Lindgren+2020, using average")
-        zp = 0.02
-    plx -= zp
-
-    return plx, plx_e
-
+        if ra is None or dec is None:
+            ra, dec = get_coordinate(objectname)
+        return gaia_photometry.get_gaia_parallax(ra, dec, radius=radius)
+    except Exception as e:
+        print(f"Could not get the Gaia DR4 parallax ({type(e).__name__}: {str(e)[:200]})")
+        return None, None

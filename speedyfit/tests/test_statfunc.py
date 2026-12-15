@@ -29,21 +29,22 @@ class TestMCMC:
 
         # -- colors (none scaled)
         colors = np.array([True, True, True])
-        chi2, scale, e_scale = statfunc.stat_chi2(meas, e_meas, colors, syn)
+        chi2, scale, e_scale = statfunc.stat_chi2(meas, e_meas, colors, syn, {})
 
         assert chi2 == pytest.approx(20.1344, 0.0001), \
             "Chi2 for colours not correct ({} != {})".format(chi2, 20.1344)
 
         # -- absolute magnitudes (scaled)
         colors = np.array([False, False, False])
-        chi2, scale, e_scale = statfunc.stat_chi2(meas, e_meas, colors, syn)
+        chi2, scale, e_scale = statfunc.stat_chi2(meas, e_meas, colors, syn, {})
 
         assert chi2 == pytest.approx(3.32834, 0.0001), \
             "Chi2 for colours not correct ({} != {})".format(chi2, 3.3283)
 
         # -- added distance
-        constraints = {'distance': (1.5, 0.15)}
+        # constraints are given as (value, lower error, upper error)
+        constraints = {'distance': (1.5, 0.15, 0.15)}
         colors = np.array([False, False, False])
-        chi2, scale, e_scale = statfunc.stat_chi2(meas, e_meas, colors, syn, **constraints)
+        chi2, scale, e_scale = statfunc.stat_chi2(meas, e_meas, colors, syn, {}, constraints=constraints)
 
         assert chi2 == pytest.approx(25.2343, 0.0001), "Chi2 for distance not correct ({} != {})".format(chi2, 25.2343)

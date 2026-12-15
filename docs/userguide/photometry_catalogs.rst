@@ -17,8 +17,28 @@ This catalog is queried through Vizier: `II/312/ais (DR5) <https://vizier.cds.un
 
 Cite as: `Bianchi et al. 2017, ApJS <https://ui.adsabs.harvard.edu/abs/2017ApJS..230...24B/abstract>`_
 
+Gaia DR4 (Optical)
+^^^^^^^^^^^^^^^^^^
+
+The fourth data release of the Gaia Spacecraft:  https://gea.esac.esa.int/archive/
+Included photometric bands are:
+
+- GAIA4.G
+- GAIA4.BP
+- GAIA4.RP
+
+Gaia DR4 is not available on Vizier. It is queried directly from the Gaia archive (table ``gaiadr4.gaia_source``)
+by ``speedyfit/gaia/photometry.py``. The magnitudes are computed from the mean fluxes with the official DR4 v3.5
+zero points, and the errors include the zero point error. When DR4 photometry is found, the Gaia DR3 photometry
+(GAIA3E) is removed. The parallax constraint used by ``speedyfit setup`` also comes from Gaia DR4, without a
+parallax zero point correction.
+
+The passbands and zero points are from `GAIA DR4 passbands <https://www.cosmos.esa.int/web/gaia/dr4-passbands>`_.
+
 Gaia DR3 (Optical)
 ^^^^^^^^^^^^^^^^^^
+
+Only used when no Gaia DR4 photometry is found.
 
 The third data release of the Gaia Spacecraft:  https://gea.esac.esa.int/archive/
 Included photometric bands are:

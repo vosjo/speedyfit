@@ -253,9 +253,13 @@ def write2fits(samples, filename, setup=None):
    header = tbhdu.header
    header['date'] = str(datetime.datetime.now())
    
-   #-- add complete setup as comment if given as str
-   for line in setup.split('\n'):
-      header['comment'] = line
+   #-- add complete setup as comment. The setup can be given as the yaml text or as the parsed dictionary.
+   if isinstance(setup, dict):
+      import yaml
+      setup = yaml.safe_dump(setup, sort_keys=False)
+   if setup is not None:
+      for line in setup.split('\n'):
+         header['comment'] = line
    
    #-- delete file if it already exists
    if os.path.isfile(filename):
@@ -364,7 +368,7 @@ def write_summary2hdf5(objectname, samples, obs, obs_err, photbands, pars={}, gr
          
          y, x = np.histogram(samples[key], 20, density=False)
          x = (x[0:-1] + x[1:])/2.
-         y = y / np.float(np.max(y))
+         y = y / float(np.max(y))
          
          dis = Table([x, y], names=['x', 'y'])
          

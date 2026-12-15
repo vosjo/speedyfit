@@ -4,6 +4,9 @@ import os
 import yaml
 import numpy as np
 
+# np.trapz was removed in numpy 2.0 and replaced by np.trapezoid
+_trapezoid = getattr(np, 'trapezoid', None) or np.trapz
+
 from astropy.io import fits
 
 from speedyfit import interpol, filters
@@ -18,8 +21,9 @@ try:
     ifile = open(grid_description_file)
     grid_description = yaml.safe_load(ifile)
     ifile.close()
-except:
-    grid_description_file = os.path.join(defaults.get('directory', ''), 'grid_description.yaml')
+except Exception:
+    # SPEEDYFIT_MODELS is not set, or the grid description file is missing or unreadable.
+    grid_description_file = os.path.join(defaults.get('directory') or '', 'grid_description.yaml')
     grid_description = {}
 
 
@@ -262,8 +266,8 @@ def get_itable_single(teff=None, logg=None, g=None, ebv=0.0, **kwargs):
 def get_itable(grid=[], **kwargs):
     values, parameters, components = {}, set(), set()
     for key in list(kwargs.keys()):
-        if re.search("^(teff|logg|g|ebv|rad)\d?$", key):
-            par, comp = re.findall("^(teff|logg|g|ebv|rad)(\d?)$", key)[0]
+        if re.search(r"^(teff|logg|g|ebv|rad)\d?$", key):
+            par, comp = re.findall(r"^(teff|logg|g|ebv|rad)(\d?)$", key)[0]
             values[key] = kwargs.pop(key)
             parameters.add(par)
             components.add(comp)
@@ -341,8 +345,8 @@ def get_table(grid=[], **kwargs):
    """
     values, parameters, components = {}, set(), set()
     for key in list(kwargs.keys()):
-        if re.search("^(teff|logg|g|ebv|rad)\d?$", key):
-            par, comp = re.findall("^(teff|logg|g|ebv|rad)(\d?)$", key)[0]
+        if re.search(r"^(teff|logg|g|ebv|rad)\d?$", key):
+            par, comp = re.findall(r"^(teff|logg|g|ebv|rad)(\d?)$", key)[0]
             values[key] = kwargs.pop(key)
             parameters.add(par)
             components.add(comp)
@@ -451,6 +455,6 @@ def luminosity(wave, flux, radius=1.):
     """
     Lsol_cgs = 3.846e33
     Rsol_cgs = 6.95508e10
-    Lint = np.trapz(flux, x=wave)
+    Lint = _trapezoid(flux, x=wave)
     Labs = Lint * 4 * np.pi / Lsol_cgs * (radius * Rsol_cgs) ** 2
     return Labs

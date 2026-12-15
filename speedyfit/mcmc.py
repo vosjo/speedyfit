@@ -16,6 +16,7 @@ def lnlike(pars, derived_properties, y, yerr, **kwargs):
     stat_func = kwargs.pop('stat_func', statfunc.stat_chi2)
     colors = kwargs.get('colors', np.array([False for i in y], bool))
     constraints = kwargs.pop('constraints', {})
+    xp_likelihood = kwargs.pop('xp_likelihood', None)
 
 
     #-- calculate synthetic magnitudes **kwargs contains info about which grid to use
@@ -27,11 +28,20 @@ def lnlike(pars, derived_properties, y, yerr, **kwargs):
     derived_properties.update(extra_drv)
 
 
-    chi2, scales, e_scales = stat_func(y,
-                                       yerr,
-                                       colors, y_syn, pars,
-                                       derived_properties=derived_properties,
-                                       constraints=constraints)
+    if xp_likelihood is None:
+        chi2, scales, e_scales = stat_func(y,
+                                           yerr,
+                                           colors, y_syn, pars,
+                                           derived_properties=derived_properties,
+                                           constraints=constraints)
+    else:
+        # XP spectrum and photometry (absolute fluxes only) with one common scale, then the constraints
+        chi2, scales, chi2_xp, chi2_phot = xp_likelihood(pars, photometry=(y, yerr, np.asarray(y_syn).ravel()))
+        if np.isfinite(chi2):
+            chi2 = chi2 + np.sum(statfunc.constraints_chi2(constraints, scales, pars,
+                                                           derived_properties=derived_properties))
+        extra_drv['chi2_xp'] = chi2_xp
+        extra_drv['chi2_phot'] = chi2_phot
 
     #-- add distance to extra derived parameter (which already contains luminosities)
     #   distance is converted from Rsol to pc
@@ -128,7 +138,7 @@ def lnprob(theta, y, yerr, limits, **kwargs):
 def MCMC(obs, obs_err, photbands,
          pnames, limits, grids,
          fixed_variables={}, constraints={}, derived_limits={},
-         nwalkers=100, nsteps=1000, nrelax=150, a=10, pos=None):
+         nwalkers=100, nsteps=1000, nrelax=150, a=10, pos=None, xp_likelihood=None):
 
     #-- check which bands are colors
     colors = np.array([filters.is_color(photband) for photband in photbands], bool)
@@ -149,6 +159,10 @@ def MCMC(obs, obs_err, photbands,
               'constraints':constraints,
               'derived_limits':derived_limits,
               'prop_func': statfunc.get_derived_properties}
+    if xp_likelihood is not None:
+        if any(colors):
+            raise ValueError("Colours can not be fitted together with an XP spectrum, only absolute fluxes.")
+        kwargs['xp_likelihood'] = xp_likelihood
 
     # TODO: storing the blobs as dictionary with dtype object and then later converting to recarray is inefficient.
     # This needs to be addressed: provide the correct dtypes here and let emcee directly store them in recarray
@@ -185,7 +199,8 @@ def MCMC(obs, obs_err, photbands,
     names = list(blobs[0][0].keys())
     pars = []
     for b in blobs:
-        pars.append(tuple([b[0][n] for n in names]))
+        # some derived properties (e.g. L) are 1-element arrays; numpy >= 2 no longer converts those to scalars
+        pars.append(tuple([np.asarray(b[0][n], dtype=float).item() for n in names]))
     dtypes = [(n, 'f8') for n in names]
     blobs = np.array(pars, dtype=dtypes)
 

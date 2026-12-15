@@ -11,6 +11,7 @@ from astropy.io import ascii
 from numpy.lib.recfunctions import append_fields, repack_fields
 
 from speedyfit import mcmc, model, plotting, fileio, filters, photometry_query
+from speedyfit.gaia import xp_download, xp_fit, xp_grid
 from speedyfit.default_setup import default_binary, default_single
 
 
@@ -69,6 +70,32 @@ def select_photometry(photbands, obs, obs_err, remove_nan=True, remove_color=Tru
     return photbands, obs, obs_err
 
 
+def apply_error_floor(photbands, obs, obs_err, error_floor, verbose=True):
+    """
+    Raise the flux errors to a minimum relative error.
+
+    The floor is given in magnitudes and converted to a relative flux error: e_flux >= flux * ln(10) / 2.5 * floor.
+    This guards against bands with very small errors (e.g. Gaia DR4, ~0.002 mag) dominating the fit, when the
+    model systematics are larger than the measurement errors.
+
+    :param photbands: array of band names
+    :param obs: array of fluxes
+    :param obs_err: array of flux errors
+    :param error_floor: minimum error in magnitudes. 0 or None means no floor.
+    :return: array of flux errors with the floor applied
+    """
+    if not error_floor:
+        return obs_err
+
+    min_err = np.abs(obs) * np.log(10) / 2.5 * error_floor
+    raised = obs_err < min_err
+
+    if verbose and any(raised):
+        print(f"Error floor of {error_floor} mag applied to: {', '.join(photbands[raised])}")
+
+    return np.where(raised, min_err, obs_err)
+
+
 def get_observations(setup):
     # -- parse photometry
     if isinstance(setup['photband_index'], str):
@@ -92,7 +119,54 @@ def get_observations(setup):
                                                 include=setup.get('photband_include', None),
                                                 exclude=setup.get('photband_exclude', None))
 
+    # -- apply a minimum error, to avoid very precise bands dominating the fit
+    obs_err = apply_error_floor(photbands, obs, obs_err, setup.get('error_floor', None))
+
     return photbands, obs, obs_err
+
+
+def get_xp_observation(setup, photbands, obs, obs_err):
+    """
+    Read the Gaia XP spectrum given by the xpfile option, and select the photometry that is fitted together with it
+    (see gaia.xp_fit.select_photometry_for_xp).
+
+    :return: XPObservation or None, and the selected photbands, obs, obs_err
+    """
+    if not setup.get('xpfile', None):
+        return None, photbands, obs, obs_err
+
+    observation = xp_fit.XPObservation.read(setup['xpfile'])
+    print(f"Fitting the Gaia {observation.meta.get('release', '')} XP spectrum of source {observation.source_id} "
+          f"from {setup['xpfile']} together with the photometry")
+
+    keep = xp_fit.select_photometry_for_xp(photbands, max_overlap=setup.get('xp_photband_overlap', 0.5),
+                                           include=setup.get('photband_include', None))
+    return observation, photbands[keep], obs[keep], obs_err[keep]
+
+
+def build_xp_likelihood(setup, observation):
+    """
+    Load the XP coefficient grids for the parameter limits in the setup and create the XP likelihood.
+
+    Has to be called before fit_sed, which converts logg to g in the setup for binaries with a mass ratio constraint.
+    """
+    pnames = list(setup['pnames'])
+    limits = np.array(setup['limits'], dtype=float)
+
+    grids = []
+    for i, gridname in enumerate(setup['grids']):
+        ind = '' if i == 0 else str(i + 1)
+        gridfile = xp_grid.get_xp_grid_file(gridname)
+        if not os.path.isfile(gridfile):
+            raise FileNotFoundError(f"The XP coefficient grid for grid '{gridname}' does not exist: {gridfile}. "
+                                    f"Create it with scripts/make_xp_grids.py.")
+        grids.append(xp_grid.XPGrid(gridfile,
+                                    teffrange=limits[pnames.index('teff' + ind)],
+                                    loggrange=limits[pnames.index('logg' + ind)],
+                                    ebvrange=limits[pnames.index('ebv')]))
+
+    return xp_fit.XPLikelihood(observation, xp_fit.XPModel(grids),
+                               jitter=setup.get('xp_jitter', 0.01), weight=setup.get('xp_weight', 1.0))
 
 
 def validate_setup(setup):
@@ -105,6 +179,22 @@ def validate_setup(setup):
     assert 'photband_index' in setup, "You need to set the photband_index in your setup."
     assert 'obs_index' in setup, "You need to set the obs_index in your setup."
     assert 'err_index' in setup, "You need to set the err_index in your setup."
+
+    # check the error floor
+    floor = setup.get('error_floor', None)
+    assert floor is None or (isinstance(floor, (int, float)) and floor >= 0), \
+        f"error_floor needs to be a number >= 0 (minimum error in magnitudes), received: {floor}"
+
+    # check the XP spectrum options
+    if setup.get('xpfile', None):
+        assert os.path.isfile(setup['xpfile']), f"The XP spectrum file: {setup['xpfile']} does not exist."
+    jitter = setup.get('xp_jitter', 0.01)
+    assert isinstance(jitter, (int, float)) and jitter >= 0, f"xp_jitter needs to be a number >= 0, received: {jitter}"
+    weight = setup.get('xp_weight', 1.0)
+    assert isinstance(weight, (int, float)) and weight > 0, f"xp_weight needs to be a number > 0, received: {weight}"
+    overlap = setup.get('xp_photband_overlap', 0.5)
+    assert isinstance(overlap, (int, float)) and 0 <= overlap <= 1, \
+        f"xp_photband_overlap needs to be a number between 0 and 1, received: {overlap}"
 
     # check if the number of parameters and limits match up.
     assert len(setup['pnames']) == len(setup['limits']), \
@@ -123,7 +213,7 @@ def validate_setup(setup):
     return True
 
 
-def fit_sed(setup, photbands, obs, obs_err):
+def fit_sed(setup, photbands, obs, obs_err, xp_likelihood=None):
 
     # -- pars limits
     pnames = setup['pnames']
@@ -202,7 +292,7 @@ def fit_sed(setup, photbands, obs, obs_err):
                                  fixed_variables=fixed_variables,
                                  constraints=constraints, derived_limits=derived_limits,
                                  nwalkers=nwalkers, nsteps=nsteps, nrelax=nrelax,
-                                 a=a)
+                                 a=a, xp_likelihood=xp_likelihood)
 
     # -- add fixed variables to results dictionary
     for par, val in list(fixed_variables.items()):
@@ -273,7 +363,7 @@ def write_results(setup, results, samples, obs, obs_err, photbands):
                                   grids=setup['grids'], filename=h5file)
 
 
-def plot_results(setup, results, samples, constraints, gridnames, obs, obs_err, photbands):
+def plot_results(setup, results, samples, constraints, gridnames, obs, obs_err, photbands, xp_likelihood=None):
 
     # check for 10 possible plots. Should be enough for now.
     for i in range(10):
@@ -293,6 +383,40 @@ def plot_results(setup, results, samples, constraints, gridnames, obs, obs_err, 
 
             if not setup[pindex].get('path', None) is None:
                 pl.savefig(setup[pindex].get('path', 'sed_fit.png'))
+
+        if setup[pindex]['type'] == 'xp_fit':
+            if xp_likelihood is None:
+                print(f"{pindex}: an xp_fit plot needs an XP spectrum (xpfile option), skipped.")
+                continue
+
+            from speedyfit.gaia import xp_plot
+
+            index = 1 if setup[pindex].get('result', 'best') == 'pc' else 0
+            pars = {p: v[index] for p, v in results.items()}
+
+            pl.figure(i, figsize=(10, 6))
+            pl.clf()
+            xp_plot.plot_xp_fit(xp_likelihood, pars, pars['scale'])
+
+            if not setup[pindex].get('path', None) is None:
+                pl.savefig(setup[pindex].get('path', 'xp_fit.png'))
+
+        if setup[pindex]['type'] == 'sed_xp_fit':
+            if xp_likelihood is None:
+                print(f"{pindex}: a sed_xp_fit plot needs an XP spectrum (xpfile option), skipped.")
+                continue
+
+            from speedyfit.gaia import xp_plot
+
+            index = 1 if setup[pindex].get('result', 'best') == 'pc' else 0
+            pars = {p: v[index] for p, v in results.items()}
+
+            pl.figure(i, figsize=(10, 7))
+            pl.clf()
+            xp_plot.plot_sed_xp_fit(obs, obs_err, photbands, xp_likelihood, pars, gridnames)
+
+            if not setup[pindex].get('path', None) is None:
+                pl.savefig(setup[pindex].get('path', 'sed_xp_fit.png'))
 
         if setup[pindex]['type'] == 'constraints':
 
@@ -337,6 +461,7 @@ def create_setup(args):
     grid  = args.grid
     parallax = args.parallax
     photometry = args.photometry
+    spectra = args.spectra
 
     filename = "{}_setup_{}.yaml".format(object_name, grid)
 
@@ -380,6 +505,9 @@ def create_setup(args):
     out = out.replace('<constraints>', constraints)
     out = out.replace('<model_grids>', model_grids)
     out = out.replace('<postfix>', grid)
+    if spectra:
+        out = out.replace('# xpfile:', 'xpfile:')
+        out = add_xp_plots(out, object_name, grid)
 
     ofile = open(filename, 'w')
     ofile.write(out)
@@ -388,7 +516,39 @@ def create_setup(args):
     if photometry:
         photometry = photometry_query.get_photometry(object_name, filename=object_name + '.phot')
 
+    if spectra:
+        download_spectrum(object_name, filename=object_name + '.xp.fits')
+
     print(f"To start the fit run:\n\tspeedyfit fit {filename}")
+
+
+def add_xp_plots(setup_text, object_name, postfix):
+    """
+    Add the xp_fit and sed_xp_fit plots to the text of a setup file, numbered after the plots that are already in it.
+    """
+    import re
+
+    numbers = [int(n) for n in re.findall(r'^plot(\d+):', setup_text, flags=re.MULTILINE)]
+    n = max(numbers, default=0)
+
+    plots = ''
+    for i, (ptype, name) in enumerate((('xp_fit', 'xp'), ('sed_xp_fit', 'sed_xp')), start=n + 1):
+        plots += f"plot{i}:\n type: {ptype}\n path: {object_name}_{name}_{postfix}.png\n"
+
+    return setup_text.rstrip('\n') + '\n' + plots
+
+
+def download_spectrum(object_name, filename, source_id=None):
+    """
+    Download the Gaia XP coefficients and covariance. A failure is reported but does not stop the command, so the
+    photometry is kept.
+    """
+    try:
+        return xp_download.get_spectrum(object_name, filename=filename, source_id=source_id)
+    except Exception as e:
+        print(f"Could not download the Gaia XP spectrum ({type(e).__name__}): {str(e).strip().splitlines()[0][:300]}")
+        print("The Gaia archive may be temporarily unavailable, try again later.")
+        return None
 
 
 def get_photometry(args):
@@ -399,6 +559,42 @@ def get_photometry(args):
         outputfile = object_name + '.phot'
 
     photometry = photometry_query.get_photometry(object_name, filename=outputfile)
+
+    if args.spectra or args.plot_spectra:
+        basename = os.path.splitext(outputfile)[0]
+        observation = download_spectrum(object_name, filename=basename + '.xp.fits', source_id=args.gaia_id)
+
+        if observation is not None and args.plot_spectra:
+            # the sampled spectrum is computed locally from the downloaded coefficients
+            specfile = basename + '.spec'
+            xp_download.write_spectrum(xp_download.sampled_spectrum(observation), specfile)
+            show_spectrum(specfile, outputfile)
+
+
+def show_spectrum(specfile, photfile=None, path=None, noplot=False):
+    """
+    Plot a downloaded spectrum, with the photometry over plotted if a photometry file is given.
+    """
+    wave, flux, eflux = xp_download.read_spectrum(specfile)
+
+    photometry = None
+    if photfile is not None and os.path.isfile(photfile):
+        data = ascii.read(photfile, format='fixed_width')
+        photometry = (np.array(data['band']), np.array(data['flux'], dtype=float),
+                      np.array(data['eflux'], dtype=float))
+
+    pl.figure(figsize=(10, 5))
+    plotting.plot_spectrum(wave, flux, eflux, photometry=photometry)
+
+    if path is not None:
+        pl.savefig(path)
+
+    if not noplot:
+        pl.show()
+
+
+def plot_spectrum(args):
+    show_spectrum(args.spectrum_file, photfile=args.phot_file, path=args.output_file, noplot=args.noplot)
 
 
 def perform_fit(args):
@@ -416,14 +612,19 @@ def perform_fit(args):
     # -- obtain the observations
     photbands, obs, obs_err = get_observations(setup)
 
+    # -- the Gaia XP spectrum, if requested, and the photometry that is fitted together with it
+    xp_observation, photbands, obs, obs_err = get_xp_observation(setup, photbands, obs, obs_err)
+    xp_likelihood = build_xp_likelihood(setup, xp_observation) if xp_observation is not None else None
+
     # -- perform the SED fit
-    results, samples, constraints, gridnames = fit_sed(setup, photbands, obs, obs_err)
+    results, samples, constraints, gridnames = fit_sed(setup, photbands, obs, obs_err, xp_likelihood=xp_likelihood)
 
     # -- write the results
     write_results(setup, results, samples, obs, obs_err, photbands)
 
     # -- create plots
-    plot_results(setup, results, samples, constraints, gridnames, obs, obs_err, photbands)
+    plot_results(setup, results, samples, constraints, gridnames, obs, obs_err, photbands,
+                 xp_likelihood=xp_likelihood)
 
     print("================================================================================")
     print("")
@@ -431,6 +632,13 @@ def perform_fit(args):
     print("   Par             Best        Pc       emin       emax")
     for p in samples.dtype.names:
         print("   {:10s} = {}   {}   -{}   +{}".format(p, *plotting.format_parameter(p, results[p])))
+
+    if xp_likelihood is not None:
+        print("")
+        print("Chi2 of the best model per data set:")
+        print("   XP spectrum: {:.1f} for {} coefficients (weight {})".format(
+            results['chi2_xp'][0], xp_likelihood.n_coefficients, xp_likelihood.weight))
+        print("   photometry:  {:.1f} for {} bands".format(results['chi2_phot'][0], len(photbands)))
 
     if not noplot:
         pl.show()
@@ -466,8 +674,11 @@ def main():
                                   'automatically based on the grid name.')
     setup_parser.add_argument('--phot', dest='photometry', action='store_true',
                               help='Query Vizier and Tap archived for photometry of this system')
+    setup_parser.add_argument('--spec', dest='spectra', action='store_true',
+                              help='Also download the Gaia DR4 XP coefficients and covariance of this system '
+                                   '(saved as <object_name>.xp.fits)')
     setup_parser.add_argument('--nopx', dest='parallax', action='store_false',
-                             help='Do NOT obtain parallax from the Gaia DR2 catalog')
+                             help='Do NOT obtain parallax from the Gaia DR4 catalog')
     setup_parser.set_defaults(func=create_setup)
 
     # --photometry--
@@ -477,7 +688,25 @@ def main():
                              help='Name of the system resolvable by simbad, or of format J000000.0+000000.0')
     phot_parser.add_argument('-o', '-output', dest='output_file', default=None,
                                help='The output file to store the obtained photometry')
+    phot_parser.add_argument('--spec', dest='spectra', action='store_true',
+                             help='Also download the Gaia DR4 XP coefficients and covariance (saved next to the photometry as '
+                                  '.xp.fits)')
+    phot_parser.add_argument('--plot', dest='plot_spectra', action='store_true',
+                             help='Plot the Gaia XP spectrum together with the photometry (implies --spec). The sampled spectrum is '
+                                  'saved as .spec')
+    phot_parser.add_argument('--gaia-id', dest='gaia_id', type=int, default=None,
+                             help='Gaia DR4 source id to use for the spectrum instead of the closest source')
     phot_parser.set_defaults(func=get_photometry)
+
+    # --plot spectrum--
+    spec_parser = subparsers.add_parser('plotspec', help='Plot a downloaded Gaia XP spectrum')
+    spec_parser.add_argument('spectrum_file', help='Spectrum file (.spec) created with: speedyfit phot --spec')
+    spec_parser.add_argument('-p', '--phot', dest='phot_file', default=None,
+                             help='Photometry file (.phot) to over plot on the spectrum')
+    spec_parser.add_argument('-o', '-output', dest='output_file', default=None, help='Save the figure to this file')
+    spec_parser.add_argument('--noplot', dest='noplot', action='store_true',
+                             help="Don't show the plot, only save to disk.")
+    spec_parser.set_defaults(func=plot_spectrum)
 
     # --fit--
     fit_parser = subparsers.add_parser('fit', help='Fit an SED based on the obtained photometry and setup file')

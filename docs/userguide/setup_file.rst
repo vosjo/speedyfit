@@ -15,6 +15,8 @@ below:
     err_index: eflux
     photband_include: ['GAIA', 'APASS', '2MASS']
     photband_exclude: ['GALEX']
+    # minimum error on the photometry in magnitudes (0 for no floor)
+    error_floor: 0.01
     # parameters to fit and the limits on them in same order as parameters
     pnames: [teff, logg, rad, ebv]
     limits:
@@ -92,6 +94,52 @@ Photometry setup
     bands from that system are excluded. If a specific band (e.g. GAIA2.G) is mentioned, only that band is excluded.
     When both :option:`photband_exclude` and :option:`photband_include` are included in the setup file, photband_include
     is processed first, after which bands to be excluded are removed.
+
+.. option:: error_floor (float)
+
+    The minimum error on the photometry, in magnitudes. Every band with a smaller error gets this error instead. The
+    floor is applied to the flux errors as a relative error: e_flux = flux * ln(10) / 2.5 * error_floor. This keeps
+    very precise bands, such as Gaia DR4 (errors of about 0.002 mag), from dominating the fit when the systematic
+    errors of the models are larger than the measurement errors. Setup files created with ``speedyfit setup`` use
+    0.01 mag. When the option is left out or set to 0, no floor is applied.
+
+Gaia XP spectrum
+----------------
+
+A Gaia DR4 BP/RP (XP) spectrum can be fitted together with the photometry. The spectrum is downloaded with
+``speedyfit phot <name> --spec`` (or ``speedyfit setup <name> --phot --spec``), which saves the BP and RP coefficients
+and their covariance to ``<name>.xp.fits``. The fit is done in the coefficient space of the Gaia XP instrument model, as
+described by Montegriffo et al. (2026, arXiv:2612.03817), using model grids that are projected onto that instrument
+model. These XP grids are created with ``scripts/make_xp_grids.py``, next to the integrated grids in
+``SPEEDYFIT_MODELS``.
+
+The spectrum and the photometry are fitted with one common scale factor (R/d)^2, and the total chi2 is
+``xp_weight * chi2_xp + chi2_photometry``. The covariance of the XP coefficients is the observed covariance, plus the
+uncertainty of the instrument model and the jitter. When an XP spectrum is fitted:
+
+- Gaia BP and RP photometry is not used, as it is the integrated XP spectrum (the same photons).
+- Gaia G is used: it is measured independently of the XP spectra.
+- Other bands with more than :option:`xp_photband_overlap` of their response inside the XP wavelength range are not
+  used, unless they are listed in :option:`photband_include`. The UV and infrared photometry is used.
+
+.. option:: xpfile (str)
+
+    The XP coefficients file to fit. When this option is not given, only the photometry is fitted.
+
+.. option:: xp_jitter (float)
+
+    Relative systematic error on the model coefficients, added to the covariance. Default 0.01 (1%). It accounts for
+    the systematics of the XP calibration and of the model atmospheres, which are larger than the measurement errors for
+    bright stars, and keeps the spectrum from completely dominating the fit.
+
+.. option:: xp_weight (float)
+
+    Weight of the XP spectrum relative to the photometry. Default 1.
+
+.. option:: xp_photband_overlap (float)
+
+    Bands with more than this fraction of their response inside the XP wavelength range (336-1020 nm) are not fitted
+    together with the spectrum (except Gaia G). Default 0.5.
 
 Fit and constraints setup
 -------------------------
@@ -215,14 +263,18 @@ Output and figures
 
 .. option:: plot<n> (dict)
 
-    In the result file you can also define what figures you want speedyfit to make. There are 3 types of figures that
+    In the result file you can also define what figures you want speedyfit to make. There are 5 types of figures that
     speedyfit can make:
 
     - sed_fit
     - constraint
     - distribution
+    - xp_fit: the observed Gaia XP spectrum with the model and the residuals, when an XP spectrum is fitted. Like
+      sed_fit it accepts ``result: best`` (default) or ``result: pc``.
+    - sed_xp_fit: the photometry and the Gaia XP spectrum together with the model SED, and the residuals of both in
+      magnitudes, when an XP spectrum is fitted. Accepts ``result: best`` (default) or ``result: pc``.
 
-    In the setup file you can define up to 10 different configurations of those 3 figures. All figures will follow the same
+    In the setup file you can define up to 10 different configurations of those figures. All figures will follow the same
     structure:
 
     .. code-block:: yaml
