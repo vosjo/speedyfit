@@ -135,8 +135,10 @@ def test_observation_from_continuous_keeps_record(tmp_path):
     rng = np.random.default_rng(9)
     table = _continuous_table(rng)
 
+    table['solution_id'] = [4545785689505005568]
     obs = xp_fit.XPObservation.from_continuous(table, meta={'inputcor': True})
     assert obs.source_id == 123
+    assert obs.solution_id == 4545785689505005568
     assert obs.meta == {'inputcor': True, 'release': 'DR4'}
     assert np.array_equal(obs.covariance['bp'], table['bp_covariance_matrix'][0])
 
@@ -146,7 +148,9 @@ def test_observation_from_continuous_keeps_record(tmp_path):
     assert new.meta == {'release': 'DR4', 'inputcor': True}
 
     # the continuous record can be rebuilt for gaiaxpy
+    assert new.solution_id == 4545785689505005568
     rebuilt = new.to_continuous()
+    assert rebuilt['solution_id'][0] == 4545785689505005568
     for band in ('bp', 'rp'):
         for key in ('coefficients', 'coefficient_errors', 'coefficient_correlations'):
             assert np.allclose(rebuilt[f'{band}_{key}'][0], table[f'{band}_{key}'][0])
@@ -159,3 +163,107 @@ def test_to_continuous_needs_record():
     obs, _ = _observation(rng)
     with pytest.raises(ValueError):
         obs.to_continuous()
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Photometry selection, model and likelihood
+
+def test_overlap_fraction():
+    # fully inside the XP range, fully outside, and a band at the red edge
+    assert xp_fit.overlap_fraction('APASS.V') > 0.95
+    assert xp_fit.overlap_fraction('2MASS.J') == pytest.approx(0.0)
+    assert xp_fit.overlap_fraction('WISE.W1') == pytest.approx(0.0)
+    assert xp_fit.overlap_fraction('GALEX.NUV') == pytest.approx(0.0)
+
+
+def test_select_photometry_for_xp():
+    bands = np.array(['GAIA4.G', 'GAIA4.BP', 'GAIA4.RP', 'GAIA3E.BP', 'APASS.V', 'APASS.B', '2MASS.J', 'WISE.W1',
+                      'GALEX.NUV'])
+    keep = xp_fit.select_photometry_for_xp(bands, verbose=False)
+    assert list(bands[keep]) == ['GAIA4.G', '2MASS.J', 'WISE.W1', 'GALEX.NUV']
+
+    # bands or systems in photband_include are kept, Gaia BP/RP never
+    keep = xp_fit.select_photometry_for_xp(bands, include=['APASS.V', 'GAIA4'], verbose=False)
+    assert list(bands[keep]) == ['GAIA4.G', 'APASS.V', '2MASS.J', 'WISE.W1', 'GALEX.NUV']
+
+    # with max_overlap=1 only Gaia BP and RP are removed
+    keep = xp_fit.select_photometry_for_xp(bands, max_overlap=1.0, verbose=False)
+    assert 'APASS.V' in bands[keep] and 'GAIA4.BP' not in bands[keep]
+
+
+def _fake_xp_grid(filename, n_bp=4, n_rp=5):
+    """A small XP grid where the coefficients depend linearly on teff, logg and ebv."""
+    from astropy.table import Table
+    rows = [(t, g, e) for t in (5000., 6000., 7000.) for g in (4.0, 5.0) for e in (0.0, 0.1)]
+    table = Table(rows=rows, names=['teff', 'logg', 'ebv'])
+    table['Labs'] = table['teff'] / 1000.
+    for band, n in (('bp', n_bp), ('rp', n_rp)):
+        for i in range(n):
+            # first coefficient large and positive, the others small
+            table[f'{band}_{i}'] = (100. + table['teff'] / 100.) if i == 0 else \
+                (table['teff'] / 1000. + i * table['logg'] - 10 * table['ebv'])
+            table[f'{band}_err_{i}'] = 0.001 * table[f'{band}_0']
+    table.meta.update({'N_BP': n_bp, 'N_RP': n_rp})
+    table.write(filename, format='fits', overwrite=True)
+    return filename
+
+
+def test_xp_grid_interpolation(tmp_path):
+    grid = xp_grid.XPGrid(_fake_xp_grid(str(tmp_path / 'xp.fits')))
+    bp, rp, bp_err, rp_err, Labs = grid(5500., 4.5, 0.05)
+    # the first coefficient is interpolated in log, so not exactly linear: close to the linear value
+    assert bp[0] == pytest.approx(155., rel=1e-3)
+    assert Labs == pytest.approx(5.5, rel=1e-2)
+    # coefficients relative to the first one are interpolated linearly
+    assert len(bp) == 4 and len(rp) == 5 and np.all(bp_err > 0)
+
+
+def test_xp_model_binary_is_sum_of_components(tmp_path):
+    grid = xp_grid.XPGrid(_fake_xp_grid(str(tmp_path / 'xp.fits')))
+    single = xp_fit.XPModel([grid])
+    binary = xp_fit.XPModel([grid, grid])
+
+    p1 = dict(teff=5500., logg=4.5, ebv=0.05, rad=2.0)
+    p2 = dict(teff=6500., logg=4.5, ebv=0.05, rad=0.5)
+    m1, e1 = single(p1)
+    m2, e2 = single(p2)
+    mb, eb = binary(dict(teff=5500., logg=4.5, rad=2.0, teff2=6500., logg2=4.5, rad2=0.5, ebv=0.05))
+
+    for band in ('bp', 'rp'):
+        assert np.allclose(mb[band], m1[band] + m2[band])
+        assert np.allclose(eb[band], np.sqrt(e1[band] ** 2 + e2[band] ** 2))
+
+    # g instead of logg (used for binaries with a mass ratio constraint)
+    mg, _ = single(dict(teff=5500., g=10 ** 4.5, ebv=0.05, rad=2.0))
+    assert np.allclose(mg['bp'], m1['bp'])
+
+    # outside the grid
+    assert single(dict(teff=9000., logg=4.5, ebv=0.05, rad=1.0)) == (None, None)
+
+
+def test_xp_likelihood_weight(tmp_path):
+    grid = xp_grid.XPGrid(_fake_xp_grid(str(tmp_path / 'xp.fits')))
+    model = xp_fit.XPModel([grid])
+    pars = dict(teff=6000., logg=4.0, ebv=0.0, rad=1.0)
+    m, _ = model(pars)
+
+    # observation 5% off the model, photometry exactly at scale 2
+    rng = np.random.default_rng(11)
+    obs = xp_fit.XPObservation(2.1 * m['bp'], 2.1 * m['rp'], np.eye(4) * 0.01, np.eye(5) * 0.01)
+    syn = np.array([1., 2.])
+    phot = (2.0 * syn, np.array([0.02, 0.02]), syn)
+
+    full = xp_fit.XPLikelihood(obs, model, jitter=0.0, weight=1.0)
+    low = xp_fit.XPLikelihood(obs, model, jitter=0.0, weight=1e-6)
+    chi2_f, scale_f, chi2_xp_f, chi2_p_f = full(pars, photometry=phot)
+    chi2_l, scale_l, chi2_xp_l, chi2_p_l = low(pars, photometry=phot)
+
+    # the XP spectrum pulls the scale towards 2.1, with a tiny weight the photometry decides (scale 2)
+    assert 2.09 < scale_f <= 2.1
+    assert scale_l == pytest.approx(2.0, rel=1e-3)
+    assert chi2_f == pytest.approx(chi2_xp_f + chi2_p_f)
+    assert chi2_l == pytest.approx(1e-6 * chi2_xp_l + chi2_p_l)
+
+    # without photometry
+    chi2, scale, chi2_xp, chi2_p = full(pars)
+    assert scale == pytest.approx(2.1) and chi2_p == 0.0

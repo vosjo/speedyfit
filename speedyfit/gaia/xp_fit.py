@@ -41,10 +41,11 @@ class XPObservation:
     RECORD_ARRAYS = ('coefficient_errors', 'coefficient_correlations')
     RECORD_VALUES = ('standard_deviation', 'n_parameters')
 
-    def __init__(self, bp, rp, cov_bp, cov_rp, source_id=None, record=None, meta=None):
+    def __init__(self, bp, rp, cov_bp, cov_rp, source_id=None, record=None, meta=None, solution_id=None):
         self.coefficients = {'bp': np.asarray(bp, dtype=float), 'rp': np.asarray(rp, dtype=float)}
         self.covariance = {'bp': np.asarray(cov_bp, dtype=float), 'rp': np.asarray(cov_rp, dtype=float)}
         self.source_id = source_id
+        self.solution_id = solution_id  # Gaia archive solution id, identifies the data release for GaiaXPy
         self.record = record or {}
         self.meta = meta or {}
         for band in BANDS:
@@ -82,15 +83,18 @@ class XPObservation:
                     record[band][key] = np.asarray(table[f'{band}_{key}'][0])
 
         source_id = int(table['source_id'][0]) if 'source_id' in table else None
+        solution_id = int(table['solution_id'][0]) if 'solution_id' in table else None
         meta = dict(meta or {})
         meta.setdefault('release', release.upper())
         return cls(coefficients['bp'], coefficients['rp'], covariance['bp'], covariance['rp'], source_id=source_id,
-                   record=record, meta=meta)
+                   record=record, meta=meta, solution_id=solution_id)
 
     def write(self, filename):
         """Write the coefficients, covariances and the continuous record to a FITS file."""
         primary = fits.PrimaryHDU()
         primary.header['SOURCEID'] = (-1 if self.source_id is None else self.source_id, 'Gaia source id')
+        if self.solution_id is not None:
+            primary.header['SOLUTID'] = (int(self.solution_id), 'Gaia archive solution id')
         for key, value in self.meta.items():
             primary.header[key.upper()[:8]] = value
         hdus = [primary]
@@ -111,6 +115,7 @@ class XPObservation:
         with fits.open(filename) as hdus:
             header = hdus[0].header
             source_id = header.get('SOURCEID', -1)
+            solution_id = header.get('SOLUTID', None)
             names = [h.name.lower() for h in hdus]
             data, record = {}, {}
             for band in BANDS:
@@ -123,7 +128,8 @@ class XPObservation:
                         record[band][key] = np.asarray(header[f'{band.upper()}{short}'])
             meta = {k.lower(): header[k] for k in ('RELEASE', 'INPUTCOR') if k in header}
         return cls(data['bp'][0], data['rp'][0], data['bp'][1], data['rp'][1],
-                   source_id=None if source_id == -1 else int(source_id), record=record, meta=meta)
+                   source_id=None if source_id == -1 else int(source_id), record=record, meta=meta,
+                   solution_id=None if solution_id is None else int(solution_id))
 
     def to_continuous(self):
         """
@@ -133,6 +139,8 @@ class XPObservation:
         import pandas as pd
 
         row = {'source_id': [self.source_id]}
+        if self.solution_id is not None:
+            row['solution_id'] = [self.solution_id]
         for band in BANDS:
             row[f'{band}_coefficients'] = [self.coefficients[band]]
             for key in self.RECORD_ARRAYS + self.RECORD_VALUES:
@@ -188,11 +196,12 @@ def xp_normal_terms(obs, model, model_err=None, scale=1.0, jitter=0.0):
 
 def photometry_normal_terms(obs, obs_err, syn):
     """Terms of chi2(s) = oo - 2 s mo + s**2 mm for absolute fluxes with independent errors."""
-    w = 1.0 / np.asarray(obs_err) ** 2
+    obs, syn = np.asarray(obs, dtype=float), np.asarray(syn, dtype=float)
+    w = 1.0 / np.asarray(obs_err, dtype=float) ** 2
     return np.sum(w * obs ** 2), np.sum(w * syn * obs), np.sum(w * syn ** 2)
 
 
-def solve_scale(obs, model, model_err=None, jitter=0.0, photometry=None, iterations=2):
+def solve_scale(obs, model, model_err=None, jitter=0.0, photometry=None, weight=1.0, iterations=2):
     """
     Least squares scale factor (R/d)**2 and chi2 of the XP spectrum, optionally together with photometry.
 
@@ -204,16 +213,17 @@ def solve_scale(obs, model, model_err=None, jitter=0.0, photometry=None, iterati
     :param model_err: dict with instrument model errors at scale 1, or None
     :param jitter: relative systematic error on the model coefficients
     :param photometry: optional (obs, obs_err, syn) arrays of absolute fluxes, fitted with the same scale
-    :return: scale, chi2_xp, chi2_photometry
+    :param weight: weight of the XP spectrum: the scale minimises weight * chi2_xp + chi2_photometry
+    :return: scale, chi2_xp, chi2_photometry (chi2_xp without the weight applied)
     """
     phot_terms = photometry_normal_terms(*photometry) if photometry is not None else (0.0, 0.0, 0.0)
 
     # first solve with the observed covariance only, then include the model errors and jitter at the current scale
     oo, mo, mm = xp_normal_terms(obs, model)
-    scale = (mo + phot_terms[1]) / (mm + phot_terms[2])
+    scale = (weight * mo + phot_terms[1]) / (weight * mm + phot_terms[2])
     for i in range(iterations):
         oo, mo, mm = xp_normal_terms(obs, model, model_err, scale, jitter)
-        scale = (mo + phot_terms[1]) / (mm + phot_terms[2])
+        scale = (weight * mo + phot_terms[1]) / (weight * mm + phot_terms[2])
 
     # chi2 from the residuals, with the covariance evaluated at the final scale (computing it from the normal terms
     # would lose precision by cancellation when the fit is good)
@@ -226,3 +236,168 @@ def solve_scale(obs, model, model_err=None, jitter=0.0, photometry=None, iterati
         p_obs, p_err, p_syn = (np.asarray(a, dtype=float) for a in photometry)
         chi2_phot = np.sum(((p_obs - scale * p_syn) / p_err) ** 2)
     return scale, chi2_xp, chi2_phot
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Selection of the photometry that is fitted together with the XP spectrum
+
+# XP spectra cover 336-1020 nm in the sampled DR4 spectra
+XP_WAVE_RANGE = (3360., 10200.)  # AA
+
+
+def overlap_fraction(photband, wave_range=XP_WAVE_RANGE):
+    """
+    Fraction of the response of a pass band that falls inside the XP wavelength range.
+
+    The response is weighted with the wavelength, as for photon counting detectors (see filters.synthetic_flux).
+    """
+    from speedyfit import filters
+
+    wave, trans = filters.get_response(photband)
+    wave, trans = np.asarray(wave, dtype=float), np.asarray(trans, dtype=float)
+    weight = np.clip(trans, 0, None) * wave
+    inside = (wave >= wave_range[0]) & (wave <= wave_range[1])
+    total = np.trapezoid(weight, wave)
+    if total <= 0:
+        return 0.0
+    return float(np.trapezoid(np.where(inside, weight, 0.0), wave) / total)
+
+
+def _is_gaia(photband):
+    return photband.split('.')[0].upper().startswith('GAIA')
+
+
+def select_photometry_for_xp(photbands, max_overlap=0.5, include=None, verbose=True):
+    """
+    Select the photometry that is fitted together with an XP spectrum.
+
+    - Gaia BP and RP (of any Gaia release) are always removed: they are integrated XP spectra, the same photons.
+    - Gaia G is kept: it is measured with the astrometric field CCDs, independently of the XP spectra.
+    - Other bands with more than max_overlap of their response inside the XP wavelength range are removed, unless they
+      are named in include (band name like 'APASS.V' or system name like 'APASS', as in photband_include).
+
+    :param photbands: array of band names
+    :param max_overlap: maximum fraction of the response inside the XP range for a band to be kept
+    :param include: list of bands or systems that are always kept (except Gaia BP and RP)
+    :return: boolean array, True for the bands to keep
+    """
+    include = include or []
+    keep = np.ones(len(photbands), bool)
+    removed = []
+    for i, band in enumerate(photbands):
+        system, name = band.split('.', 1)
+        if _is_gaia(band):
+            if name.upper() in ('BP', 'RP'):
+                keep[i] = False
+                removed.append(f"{band} (same photons as the XP spectrum)")
+            continue
+        if band in include or system in include:
+            continue
+        fraction = overlap_fraction(band)
+        if fraction > max_overlap:
+            keep[i] = False
+            removed.append(f"{band} ({fraction:.0%} inside the XP range)")
+
+    if verbose and removed:
+        print("Photometry not used together with the XP spectrum:")
+        for r in removed:
+            print(f"\t {r}")
+    return keep
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Model and likelihood
+
+
+def _component_pars(pars, index):
+    """teff, logg, ebv and rad of component index ('' for the first, '2' for the second) from the fit parameters."""
+    teff = pars['teff' + index]
+    if 'logg' + index in pars:
+        logg = pars['logg' + index]
+    elif 'g' + index in pars:
+        logg = np.log10(pars['g' + index])
+    else:
+        raise KeyError(f"No logg{index} or g{index} in the parameters")
+    ebv = pars['ebv' + index] if 'ebv' + index in pars else pars['ebv']
+    rad = pars.get('rad' + index, 1.0)
+    return teff, logg, ebv, rad
+
+
+class XPModel:
+    """
+    Model XP coefficients of a single star or a binary, at the distance of the stellar surface: the coefficients of
+    each component are multiplied by its radius squared (rad, rad2 in Rsol) and summed, so that the model only
+    needs to be multiplied by the scale 1/d**2 (d in Rsol), like the integrated photometry in model.get_itable.
+
+    :param grids: list of XPGrid, one per component
+    """
+
+    def __init__(self, grids):
+        self.grids = list(grids)
+
+    def __call__(self, pars):
+        """
+        :return: model coefficients {'bp', 'rp'} and instrument model errors {'bp', 'rp'}, or (None, None) if the
+                 parameters are outside the grid
+        """
+        model = {'bp': 0.0, 'rp': 0.0}
+        variance = {'bp': 0.0, 'rp': 0.0}
+        for i, grid in enumerate(self.grids):
+            teff, logg, ebv, rad = _component_pars(pars, '' if i == 0 else str(i + 1))
+            values = grid(teff, logg, ebv)
+            if values is None:
+                return None, None
+            bp, rp, bp_err, rp_err, _ = values
+            for band, c, e in (('bp', bp, bp_err), ('rp', rp, rp_err)):
+                model[band] = model[band] + rad ** 2 * c
+                variance[band] = variance[band] + (rad ** 2 * e) ** 2
+
+        if not all(np.all(np.isfinite(model[b])) for b in BANDS):
+            return None, None
+        return model, {b: np.sqrt(variance[b]) for b in BANDS}
+
+
+class XPLikelihood:
+    """
+    Data chi2 of an XP spectrum together with photometry, with one common scale factor.
+
+        chi2 = weight * chi2_xp + chi2_photometry
+
+    :param observation: XPObservation
+    :param model: XPModel
+    :param jitter: relative systematic error on the model coefficients (default 1%)
+    :param weight: weight of the XP spectrum relative to the photometry
+    """
+
+    def __init__(self, observation, model, jitter=0.01, weight=1.0):
+        self.observation = observation
+        self.model = model
+        self.jitter = jitter
+        self.weight = weight
+
+    @property
+    def n_coefficients(self):
+        return sum(len(self.observation.coefficients[b]) for b in BANDS)
+
+    def __call__(self, pars, photometry=None):
+        """
+        :param pars: fit parameters (teff, logg or g, ebv, rad and teff2, ... for a binary)
+        :param photometry: optional (obs, obs_err, syn) arrays of absolute fluxes, syn as returned by model.get_itable
+        :return: chi2, scale, chi2_xp, chi2_photometry. chi2 is inf when the model can not be computed.
+        """
+        model, model_err = self.model(pars)
+        if model is None:
+            return np.inf, np.nan, np.inf, np.inf
+
+        if photometry is not None and len(photometry[0]) == 0:
+            photometry = None
+        try:
+            scale, chi2_xp, chi2_phot = solve_scale(self.observation, model, model_err=model_err, jitter=self.jitter,
+                                                    photometry=photometry, weight=self.weight)
+        except np.linalg.LinAlgError:
+            return np.inf, np.nan, np.inf, np.inf
+
+        if not np.isfinite(scale) or scale <= 0:
+            return np.inf, np.nan, np.inf, np.inf
+
+        return self.weight * chi2_xp + chi2_phot, scale, chi2_xp, chi2_phot

@@ -236,8 +236,12 @@ class XPGrid:
         """
         Interpolated model at the stellar surface.
 
-        :return: bp, rp, bp_err, rp_err (coefficients and instrument model errors), Labs
+        :return: bp, rp, bp_err, rp_err (coefficients and instrument model errors), Labs, or None when the
+                 parameters are outside the grid
         """
+        for value, axis in zip((teff, logg, ebv), self.axis_values):
+            if not axis[0] <= value <= axis[-1]:
+                return None
         p = np.array([[teff], [logg], [ebv]], dtype=float)
         values = interpol.interpolate(p, self.axis_values, self.pixelgrid)[:, 0]
         return _from_interpolation_space(values, self.n_bp, self.n_rp)

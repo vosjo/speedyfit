@@ -303,12 +303,30 @@ def stat_chi2(meas, e_meas, colors, syn, pars, **kwargs):
 
     # Then add Chi2 of derived properties as distance, mass ratio, ...
     # =================================================================
-    derived_properties = kwargs.get('derived_properties', {})
-    constraints = kwargs.get('constraints', {})
+    chi2_c = constraints_chi2(kwargs.get('constraints', {}), scale, pars,
+                              derived_properties=kwargs.get('derived_properties', {}),
+                              use_distance=sum(~colors) > 0)
+    chisq = np.append(chisq, chi2_c)
+
+    return chisq.sum(axis=0), scale, e_scale
+
+
+def constraints_chi2(constraints, scale, pars, derived_properties=None, use_distance=True):
+    """
+    Chi2 of the constraints on the distance, the fitted parameters and the derived properties.
+
+    Constraints are given as {name: (value, lower error, upper error)}. The distance constraint is applied to the
+    scale factor (R/d)**2, with the distance in Rsol, and is only used when use_distance is True (there has to be at
+    least one absolute flux measurement for the scale to be meaningful).
+
+    :return: array with the chi2 of every constraint that could be applied
+    """
+    derived_properties = derived_properties or {}
+    chisq = []
 
     for con, (c, c_m, c_p) in list(constraints.items()):
         syn_c = None
-        if con == 'distance' and sum(~colors) > 0:
+        if con == 'distance' and use_distance:
             # distance can only be constrained if there is at least 1 absolute measurement
             c, c_m, c_p = 1. / c ** 2, 2. * c_m / c ** 3, 2. * c_p / c ** 3
             syn_c = scale
@@ -322,12 +340,9 @@ def stat_chi2(meas, e_meas, colors, syn, pars, **kwargs):
             syn_c = derived_properties[con]
 
         if not syn_c is None:
-            chi2_c = np.where(syn_c < c, (syn_c - c) ** 2 / c_m ** 2, (syn_c - c) ** 2 / c_p ** 2)
+            chisq.append(np.where(syn_c < c, (syn_c - c) ** 2 / c_m ** 2, (syn_c - c) ** 2 / c_p ** 2))
 
-            # append to chisq array
-            chisq = np.append(chisq, chi2_c)
-
-    return chisq.sum(axis=0), scale, e_scale
+    return np.array(chisq, dtype=float)
 
 
 def stat_chi2_multiple(meas, e_meas, colors, syn, pars, **kwargs):
