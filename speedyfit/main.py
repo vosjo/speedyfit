@@ -159,7 +159,7 @@ def build_xp_likelihood(setup, observation):
         gridfile = xp_grid.get_xp_grid_file(gridname)
         if not os.path.isfile(gridfile):
             raise FileNotFoundError(f"The XP coefficient grid for grid '{gridname}' does not exist: {gridfile}. "
-                                    f"Create it with scripts/make_xp_grids.py.")
+                                    f"Create it with the make_xp_grids.py command.")
         grids.append(xp_grid.XPGrid(gridfile,
                                     teffrange=limits[pnames.index('teff' + ind)],
                                     loggrange=limits[pnames.index('logg' + ind)],

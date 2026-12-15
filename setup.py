@@ -44,7 +44,6 @@ install_requires = [
     "scipy",
     "h5py",
     "pandas",
-    "gaiadr3-zeropoint",
     "gaiaxpy",
     "pytz",
 ]
@@ -58,6 +57,8 @@ setup(
     long_description_content_type="text/markdown",
     url="https://github.com/vosjo/speedyfit",
     packages=find_packages(),
+    # scripts to prepare the model grids, installed as commands: add_gaia4_to_grids.py, make_xp_grids.py
+    scripts=['scripts/add_gaia4_to_grids.py', 'scripts/make_xp_grids.py'],
     include_package_data=True,
     install_requires=install_requires,
     test_suite='pytest.collector',

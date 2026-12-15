@@ -110,8 +110,8 @@ A Gaia DR4 BP/RP (XP) spectrum can be fitted together with the photometry. The s
 ``speedyfit phot <name> --spec`` (or ``speedyfit setup <name> --phot --spec``), which saves the BP and RP coefficients
 and their covariance to ``<name>.xp.fits``. The fit is done in the coefficient space of the Gaia XP instrument model, as
 described by Montegriffo et al. (2026, arXiv:2612.03817), using model grids that are projected onto that instrument
-model. These XP grids are created with ``scripts/make_xp_grids.py``, next to the integrated grids in
-``SPEEDYFIT_MODELS``.
+model. These XP grids are created with the ``make_xp_grids.py`` command (installed with speedyfit, source in
+``scripts/``), next to the integrated grids in ``SPEEDYFIT_MODELS``.
 
 The spectrum and the photometry are fitted with one common scale factor (R/d)^2, and the total chi2 is
 ``xp_weight * chi2_xp + chi2_photometry``. The covariance of the XP coefficients is the observed covariance, plus the

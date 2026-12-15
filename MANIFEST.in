@@ -3,3 +3,4 @@ include speedyfit/vizier_cats_phot.cfg
 include speedyfit/zeropoints.dat
 include speedyfit/redlaws/*.red
 include speedyfit/transmission_curves/*
+include scripts/*.py

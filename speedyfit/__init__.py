@@ -1,4 +1,4 @@
-__version__ = "0.2.5"
+__version__ = "0.3.0"
 __title__ = "speedyfit"
 __description__ = "MC approach to fit photometric SEDs"
 __author__ = "Joris Vos"

@@ -1,18 +1,22 @@
+#!/usr/bin/env python
 """
 Add the Gaia DR4 pass bands (GAIA4.G, GAIA4.BP, GAIA4.RP) to the existing integrated model grids.
 
 Only the three new columns are computed. All other columns of the integrated grids are kept as they are. Each
 integrated grid is copied to <file>.backup before it is updated.
 
+The script is installed with speedyfit, so it can be run as a command (add_gaia4_to_grids.py), or with
+python scripts/add_gaia4_to_grids.py from the repository.
+
 Usage:
     # first verify that the method reproduces an existing band (writes nothing):
-    python add_gaia4_to_grids.py --check
+    add_gaia4_to_grids.py --check
 
     # then add the GAIA4 bands to all grids in grid_description.yaml:
-    python add_gaia4_to_grids.py
+    add_gaia4_to_grids.py
 
     # or only some grids, from a given directory:
-    python add_gaia4_to_grids.py --grids kurucz munari --directory /path/to/grids
+    add_gaia4_to_grids.py --grids kurucz munari --directory /path/to/grids
 
 The grid directory defaults to the SPEEDYFIT_MODELS environment variable.
 """

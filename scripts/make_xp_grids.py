@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 """
 Build the Gaia DR4 XP coefficient grids for the model grids in grid_description.yaml.
 
@@ -5,12 +6,15 @@ For every integrated photometry grid i<grid>_law..._Rv....fits, an XP coefficien
 written next to it, with the same rows (teff, logg, ebv). Each row is reddened from the raw model and projected onto
 the Gaia DR4 XP instrument model with gaiaxpy.simulate. The integrated and raw grids are not modified.
 
+The script is installed with speedyfit, so it can be run as a command (make_xp_grids.py), or with
+python scripts/make_xp_grids.py from the repository.
+
 Usage:
     # all grids in grid_description.yaml:
-    python make_xp_grids.py
+    make_xp_grids.py
 
     # only some grids, from a given directory:
-    python make_xp_grids.py --grids kurucz tmap --directory /path/to/grids
+    make_xp_grids.py --grids kurucz tmap --directory /path/to/grids
 
 The grid directory defaults to the SPEEDYFIT_MODELS environment variable. Existing XP grids are skipped unless
 --overwrite is given.
